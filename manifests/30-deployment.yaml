@@ -15,7 +15,9 @@ spec:
       labels:
         app.kubernetes.io/name: user-preferences-service
         app.kubernetes.io/part-of: suncoast-platform
-      annotations: { linkerd.io/inject: "enabled" }
+      annotations:
+        linkerd.io/inject: "enabled"
+        platform.suncoast.systems/restart-revision: "4697443"
     spec:
       serviceAccountName: user-preferences-service
       automountServiceAccountToken: false
