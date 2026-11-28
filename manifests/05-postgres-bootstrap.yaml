@@ -54,9 +54,9 @@ spec:
                 if [ -z "$value" ]; then
                   value="$(openssl rand -hex 32)"
                   vault kv patch "$database_path" "$field=$value" >/dev/null
-                  echo "Generated durable $field"
+                  echo "Generated durable $field" >&2
                 else
-                  echo "Preserving durable $field"
+                  echo "Preserving durable $field" >&2
                 fi
                 printf '%s' "$value"
               }
