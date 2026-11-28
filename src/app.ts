@@ -64,7 +64,8 @@ export function createApp(options: {
   app.get("/v1/preferences", async (req, res) => {
     const record = await options.store.get(identityUserId(req));
     if (!record) {
-      res.status(404).json({ error: "preferences_not_found" });
+      res.setHeader("X-Preferences-Version", "0");
+      res.status(200).json({});
       return;
     }
     sendPreferences(res, record);

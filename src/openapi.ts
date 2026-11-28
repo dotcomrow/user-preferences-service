@@ -65,8 +65,10 @@ export function buildOpenApiSpec(serverUrl: string) {
           operationId: "getUserPreferences",
           summary: "Return the authenticated user's complete preferences object",
           responses: {
-            "200": { description: "Preferences", content: { "application/json": { schema: preferencesSchema } } },
-            "404": { description: "Preferences do not exist", content: { "application/json": { schema: errorSchema } } }
+            "200": {
+              description: "Preferences, or an empty object when the authenticated user has not saved any preferences yet",
+              content: { "application/json": { schema: preferencesSchema } }
+            }
           }
         },
         post: {

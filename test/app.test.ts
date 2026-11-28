@@ -101,14 +101,19 @@ test("creates, reads, updates, and deletes one user's preferences", async () => 
 
   const deletedAll = await request(app).delete("/v1/preferences").set("x-test-user", "github:1");
   assert.equal(deletedAll.status, 204);
-  assert.equal((await request(app).get("/v1/preferences").set("x-test-user", "github:1")).status, 404);
+  const empty = await request(app).get("/v1/preferences").set("x-test-user", "github:1");
+  assert.equal(empty.status, 200);
+  assert.equal(empty.headers["x-preferences-version"], "0");
+  assert.deepEqual(empty.body, {});
 });
 
 test("does not expose another user's preferences", async () => {
   const { app } = fixture();
   await request(app).post("/v1/preferences").set("x-test-user", "github:1").send({ secret: "one" });
   const other = await request(app).get("/v1/preferences").set("x-test-user", "google:2");
-  assert.equal(other.status, 404);
+  assert.equal(other.status, 200);
+  assert.equal(other.headers["x-preferences-version"], "0");
+  assert.deepEqual(other.body, {});
 });
 
 test("POST does not overwrite an existing object and PUT requires one", async () => {
