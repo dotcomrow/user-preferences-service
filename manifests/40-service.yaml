@@ -9,6 +9,7 @@ metadata:
     gravitee.io/expose: "true"
     gravitee.io/context-path: "/preferences"
     gravitee.io/auth-required: "keycloak-oauth2"
+    gravitee.io/default-jwt-enabled: "false"
     gravitee.io/approval-required: "admin"
     gravitee.io/description: "Durable authenticated user preferences API"
     gravitee.io/version: "v1"
