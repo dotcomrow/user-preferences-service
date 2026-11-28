@@ -1,0 +1,16 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: user-preferences-service
+  namespace: user-preferences
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: user-preferences-service } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: k8s-api-gateway } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: graphql } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: user-preferences } }
+      ports:
+        - { protocol: TCP, port: 8080 }
+        - { protocol: TCP, port: 4143 }

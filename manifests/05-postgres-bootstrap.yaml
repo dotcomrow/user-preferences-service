@@ -1,0 +1,147 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: user-preferences-postgres-bootstrap
+  namespace: vault
+  labels:
+    app.kubernetes.io/name: user-preferences-service
+    app.kubernetes.io/component: database-bootstrap
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-options: Replace=true,Force=true
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: user-preferences-service
+        app.kubernetes.io/component: database-bootstrap
+      annotations:
+        linkerd.io/inject: "disabled"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: default
+      volumes:
+        - name: vault-root-token
+          secret: { secretName: vault-root-token }
+      containers:
+        - name: bootstrap
+          image: hashicorp/vault:1.15.4
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: VAULT_ADDR, value: "http://vault.vault.svc.cluster.local:8200" }
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              apk add --no-cache jq openssh-client openssl >/dev/null
+              if [ -s /vault-token/VAULT_TOKEN ]; then
+                export VAULT_TOKEN="$(cat /vault-token/VAULT_TOKEN)"
+              elif [ -s /vault-token/token ]; then
+                export VAULT_TOKEN="$(cat /vault-token/token)"
+              else
+                echo "Vault root-token file is unavailable" >&2
+                exit 1
+              fi
+
+              database_path="secret/user-preferences-service/database"
+              if ! vault kv get -format=json "$database_path" >/dev/null 2>&1; then
+                vault kv put "$database_path" initialized=true >/dev/null
+              fi
+              ensure_password() {
+                field="$1"
+                value="$(vault kv get -field="$field" "$database_path" 2>/dev/null || true)"
+                if [ -z "$value" ]; then
+                  value="$(openssl rand -hex 32)"
+                  vault kv patch "$database_path" "$field=$value" >/dev/null
+                  echo "Generated durable $field"
+                else
+                  echo "Preserving durable $field"
+                fi
+                printf '%s' "$value"
+              }
+
+              owner_password="$(ensure_password owner_password)"
+              app_password="$(ensure_password app_password)"
+              tunnel_host="$(vault kv get -field=value secret/directus_db_ssh_tunnel_host)"
+              tunnel_key_b64="$(vault kv get -field=value secret/directus_db_ssh_private_key_b64)"
+              test -n "$tunnel_host"
+              test -n "$tunnel_key_b64"
+
+              umask 077
+              printf '%s' "$tunnel_key_b64" | base64 -d > /tmp/db-tunnel-key
+              owner_password_b64="$(printf '%s' "$owner_password" | base64 | tr -d '\n')"
+              app_password_b64="$(printf '%s' "$app_password" | base64 | tr -d '\n')"
+              remote_script="set -eu
+              decode() { printf '%s' \"\$1\" | base64 -d; }
+              sql_escape() { printf '%s' \"\$1\" | sed \"s/'/''/g\"; }
+              owner_password_sql=\$(sql_escape \"\$(decode '$owner_password_b64')\")
+              app_password_sql=\$(sql_escape \"\$(decode '$app_password_b64')\")
+              sudo -n -u postgres psql -v ON_ERROR_STOP=1 -d postgres <<SQL
+              DO \$do\$
+              BEGIN
+                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='user_preferences_owner') THEN
+                  ALTER ROLE user_preferences_owner WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION CONNECTION LIMIT 5 PASSWORD '\$owner_password_sql';
+                ELSE
+                  CREATE ROLE user_preferences_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION CONNECTION LIMIT 5 PASSWORD '\$owner_password_sql';
+                END IF;
+                IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='user_preferences_app') THEN
+                  ALTER ROLE user_preferences_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION CONNECTION LIMIT 40 PASSWORD '\$app_password_sql';
+                ELSE
+                  CREATE ROLE user_preferences_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION CONNECTION LIMIT 40 PASSWORD '\$app_password_sql';
+                END IF;
+              END
+              \$do\$;
+              ALTER ROLE user_preferences_owner SET statement_timeout='60s';
+              ALTER ROLE user_preferences_owner SET lock_timeout='10s';
+              ALTER ROLE user_preferences_owner SET idle_in_transaction_session_timeout='60s';
+              ALTER ROLE user_preferences_app SET statement_timeout='15s';
+              ALTER ROLE user_preferences_app SET lock_timeout='5s';
+              ALTER ROLE user_preferences_app SET idle_in_transaction_session_timeout='30s';
+              SQL
+              owner=\$(sudo -n -u postgres psql -AtX -d postgres -c \"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='user_preferences';\")
+              if [ -z \"\$owner\" ]; then
+                sudo -n -u postgres createdb --owner=user_preferences_owner --encoding=UTF8 --template=template0 user_preferences
+              elif [ \"\$owner\" != user_preferences_owner ]; then
+                echo \"Existing user_preferences database has unexpected owner: \$owner\" >&2
+                exit 1
+              fi
+              sudo -n -u postgres psql -v ON_ERROR_STOP=1 -d postgres -c \"REVOKE ALL ON DATABASE user_preferences FROM PUBLIC; GRANT CONNECT ON DATABASE user_preferences TO user_preferences_owner, user_preferences_app;\"
+              sudo -n -u postgres psql -v ON_ERROR_STOP=1 -d user_preferences -c \"REVOKE ALL ON SCHEMA public FROM PUBLIC; GRANT USAGE ON SCHEMA public TO user_preferences_owner;\"
+              test \"\$(sudo -n -u postgres psql -AtX -d postgres -c \"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='user_preferences';\")\" = user_preferences_owner"
+
+              connected=false
+              for candidate in directus_tunnel ubuntu opc; do
+                if ssh -i /tmp/db-tunnel-key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 \
+                  -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known-hosts \
+                  "$candidate@$tunnel_host" "sudo -n -u postgres true" >/dev/null 2>&1; then
+                  ssh -i /tmp/db-tunnel-key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 \
+                    -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/tmp/known-hosts \
+                    "$candidate@$tunnel_host" "$remote_script"
+                  connected=true
+                  break
+                fi
+              done
+              test "$connected" = true
+
+              vault kv patch "$database_path" \
+                database=user_preferences host=127.0.0.1 port=15432 ssl=false \
+                owner_username=user_preferences_owner app_username=user_preferences_app >/dev/null
+
+              vault policy write user-preferences-service - <<'POLICY'
+              path "secret/data/user-preferences-service/database" { capabilities = ["read"] }
+              path "secret/data/directus_db_ssh_tunnel_host" { capabilities = ["read"] }
+              path "secret/data/directus_db_ssh_private_key_b64" { capabilities = ["read"] }
+              POLICY
+              vault write auth/kubernetes/role/user-preferences-service \
+                bound_service_account_names=user-preferences-external-secrets \
+                bound_service_account_namespaces=user-preferences \
+                policies=user-preferences-service ttl=1h >/dev/null
+              echo "User preferences database and Vault access reconciled"
+          volumeMounts:
+            - { name: vault-root-token, mountPath: /vault-token, readOnly: true }
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: false
+            runAsUser: 0
+            runAsGroup: 0

@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: user-preferences
+  labels:
+    app.kubernetes.io/name: user-preferences-service
+    app.kubernetes.io/part-of: suncoast-platform
+    platform.suncoast.systems/autosize: enabled
+  annotations:
+    linkerd.io/inject: enabled
+    field.cattle.io/projectId: local:applications
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: user-preferences-service
+  namespace: user-preferences
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: user-preferences-external-secrets
+  namespace: user-preferences
+automountServiceAccountToken: true
