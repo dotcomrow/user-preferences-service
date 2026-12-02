@@ -1,0 +1,35 @@
+name: Shared release planning pilot
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/release-pilot.yml'
+      - 'test/fixtures/release-pilot.json'
+      - 'AGENTS.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan-only:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - id: plan
+        uses: dotcomrow/suncoast-development-automation/actions/prepare-release@6833c6180e912641265330aa6e0cc1393fdaa886
+        with:
+          metadata: test/fixtures/release-pilot.json
+          output: release-plan-pilot.json
+          prefix: v
+          baseline: '0.1.0'
+      - name: Validate dry-run result
+        shell: bash
+        run: |
+          node -e 'const p=JSON.parse(require("fs").readFileSync("release-plan-pilot.json","utf8")); if(p.metadata.public!==false||p.source_sha!==process.env.GITHUB_SHA||!/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(p.tag)||p.tag!=="v"+p.version)throw new Error("Invalid pilot plan"); console.log("Verified dry-run plan:",p.tag);'
