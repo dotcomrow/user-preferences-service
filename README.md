@@ -91,3 +91,9 @@ kubectl apply --dry-run=client -f manifests/
 The Kubernetes manifests only declare desired state. Applying them is outside
 the local implementation workflow and must go through the normal GitOps review
 and Argo CD rollout.
+
+## License
+
+Original work in this repository is licensed under the
+[GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`).
+Third-party materials and files with separate license notices retain their own terms.
